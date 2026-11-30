@@ -21,6 +21,9 @@ VSCODE_EDITOR_BINDINGS = [
     HarlequinKeyBinding("ctrl+n", "code_editor.new_buffer"),
     HarlequinKeyBinding("ctrl+w", "code_editor.close_buffer"),
     HarlequinKeyBinding("ctrl+k", "code_editor.next_buffer"),
+    HarlequinKeyBinding("alt+t", "code_editor.toggle_tabs_panel"),
+    HarlequinKeyBinding("ctrl+t", "code_editor.reopen_closed_buffer"),
+    HarlequinKeyBinding("alt+r", "code_editor.rename_buffer"),
     HarlequinKeyBinding(
         "ctrl+enter,ctrl+j",
         "code_editor.run_query",

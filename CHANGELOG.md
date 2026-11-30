@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Features
+
+- Editor tabs have an × to close them and can be renamed with a double-click or `alt+r`. A **☰ tabs panel** (`alt+t`) lists every tab of the session, including closed ones, which you can reopen (or `ctrl+t` for the last one). Each connection keeps its own tabs.
+
 ## [2.18.0] - 2026-11-25
 
 ### Bug Fixes

@@ -345,6 +345,88 @@ TabPane {
     height: 0;
 }
 
+EditorCollection.hide-tabs #tab_row {
+    height: 0;
+}
+
+EditorCollection #tab_row {
+    height: auto;
+}
+
+EditorCollection #tab_row Tabs {
+    width: 1fr;
+}
+
+#tabs_menu_button {
+    width: 5;
+    min-width: 5;
+    height: 1;
+    margin: 0 0 0 1;
+    background: transparent;
+    color: $text-muted;
+    text-style: bold;
+}
+
+#tabs_menu_button:hover {
+    color: $primary;
+}
+
+EditorCollection #editor_body {
+    height: 1fr;
+}
+
+EditorCollection #editor_body CodeEditor {
+    width: 1fr;
+}
+
+#tabs_panel {
+    display: none;
+    width: 38;
+    height: 1fr;
+    border-left: solid $border-color-nofocus;
+    padding: 0 0 0 1;
+}
+
+#tabs_panel.open {
+    display: block;
+}
+
+#tabs_panel_title {
+    text-style: bold;
+    color: $primary;
+    margin: 0 0 1 0;
+}
+
+#tabs_panel_list {
+    height: 1fr;
+    border: none;
+    background: transparent;
+}
+
+#tabs_panel_buttons {
+    height: auto;
+    margin: 1 0 0 0;
+}
+
+#tabs_panel_buttons Button {
+    margin: 0 1 0 0;
+}
+
+#tabs_panel_hint {
+    color: $text-muted;
+    margin: 1 0 0 0;
+}
+
+RenameModal {
+    align: center middle;
+    padding: 0;
+}
+
+RenameModal #modal_outer {
+    width: 60;
+    height: auto;
+}
+
 ResultsViewer .results-viewer--type-label {
     color: $foreground-muted;
 }
