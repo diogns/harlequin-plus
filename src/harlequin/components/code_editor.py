@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from typing import List, Union
 
@@ -7,12 +8,12 @@ from sqlfmt.api import Mode, format_string
 from sqlfmt.exception import SqlfmtError
 from textual import on, work
 from textual.app import ComposeResult
-from textual.containers import Vertical
+from textual.containers import Horizontal, Vertical
 from textual.geometry import Offset
 from textual.message import Message
 from textual.reactive import reactive
 from textual.timer import Timer
-from textual.widgets import Tab, Tabs, TextArea
+from textual.widgets import Button, Tabs, TextArea
 from textual.widgets.text_area import EditHistory, Location, Selection
 from textual.worker import Worker, WorkerState
 from textual_textarea import TextAreaSaved, TextEditor
@@ -25,8 +26,16 @@ from harlequin.autocomplete import (
     find_symbols,
 )
 from harlequin.components.confirm_modal import ConfirmModal
+from harlequin.components.tabs_panel import BufferTab, RenameModal, TabsPanel
 from harlequin.components.text_modal import ErrorModal
-from harlequin.editor_cache import BufferState, adopt_recovery, load_cache
+from harlequin.editor_cache import (
+    MAX_CLOSED_BUFFERS,
+    BufferState,
+    ClosedBuffer,
+    adopt_recovery,
+    closed_buffers,
+    load_cache,
+)
 from harlequin.exception import HarlequinExternalError
 from harlequin.external import launch_external_editor
 from harlequin.messages import WidgetMounted
@@ -41,6 +50,7 @@ class EditorState:
     """One buffer's state; the active buffer's lives in the editor, the rest here."""
 
     text: str = ""
+    name: str = ""
     selection: Selection = field(default_factory=Selection)
     scroll_offset: Offset = field(default_factory=Offset)
     undo_history: Union[EditHistory, None] = None
@@ -339,14 +349,25 @@ class EditorCollection(Vertical):
         self.recovered_cache, self.recovered_from = adopt_recovery()
         self.buffer_states: dict[str, EditorState] = {}
         self.loaded_buffer_id: str | None = None
+        self.closed_buffers: list[ClosedBuffer] = closed_buffers(
+            self.recovered_cache or self.startup_cache
+        )
         self.tabs = Tabs()
         self.tabs.can_focus = False
+        self.menu_button = Button("☰", id="tabs_menu_button", compact=True)
+        self.menu_button.can_focus = False
+        self.menu_button.tooltip = "All tabs of this session (alt+t)"
+        self.tabs_panel = TabsPanel(id="tabs_panel")
         self.editor = CodeEditor(id="buffer", language=language, theme=theme)
         self.theme = theme
 
     def compose(self) -> ComposeResult:
-        yield self.tabs
-        yield self.editor
+        with Horizontal(id="tab_row"):
+            yield self.tabs
+            yield self.menu_button
+        with Horizontal(id="editor_body"):
+            yield self.editor
+            yield self.tabs_panel
 
     @property
     def current_editor(self) -> CodeEditor:
@@ -366,7 +387,7 @@ class EditorCollection(Vertical):
         """The state of every buffer, in tab order, for the editor cache."""
         self._save_loaded_buffer()
         return [
-            BufferState(selection=state.selection, text=state.text)
+            BufferState(selection=state.selection, text=state.text, name=state.name)
             for state in self.buffer_states.values()
         ]
 
@@ -428,6 +449,7 @@ class EditorCollection(Vertical):
         self.editor.word_completer = self.word_completer
         self.editor.member_completer = self.member_completer
         self.remove_class("premount")
+        self._sync_tabs()
         self.post_message(WidgetMounted(widget=self))
 
     def on_focus(self) -> None:
@@ -444,6 +466,7 @@ class EditorCollection(Vertical):
         if state is not None:
             self.editor.load_state(state)
         self.post_message(self.EditorSwitched(active_editor=self.editor))
+        self._sync_tabs()
         self.editor.focus()
 
     def watch_theme(self, theme: str) -> None:
@@ -463,35 +486,165 @@ class EditorCollection(Vertical):
             return self.editor
         self.counter += 1
         new_buffer_id = f"tab-{self.counter}"
+        buffer_name = getattr(state, "name", None) or f"Tab {self.counter}"
         self.buffer_states[new_buffer_id] = (
-            EditorState(text=state.text, selection=state.selection)
+            EditorState(text=state.text, selection=state.selection, name=buffer_name)
             if state is not None
-            else EditorState()
+            else EditorState(name=buffer_name)
         )
-        await self.tabs.add_tab(Tab(f"Tab {self.counter}", id=new_buffer_id))
+        await self.tabs.add_tab(BufferTab(buffer_name, id=new_buffer_id))
         if activate:
             # adding the first tab activates it; any later tab has to be
             # activated here to swap its state into the editor.
             self.tabs.active = new_buffer_id
             self.editor.focus()
-        if self.counter > 1:
-            self.remove_class("hide-tabs")
+        self._sync_tabs()
         return self.editor
 
     def action_close_buffer(self) -> None:
+        if self.active is not None:
+            self.close_buffer(self.active)
+
+    def close_buffer(self, buffer_id: str) -> None:
+        """Closes a tab, keeping its text in the closed list if it had any."""
+        self._save_loaded_buffer()
+        state = self.buffer_states.get(buffer_id)
+        if state is not None:
+            self._remember_closed(state)
         if self.tab_count > 1:
-            if self.tab_count == 2:
-                self.add_class("hide-tabs")
-            closed_buffer_id = self.active
-            # the editor's contents belong to the buffer being closed, so they
-            # are dropped rather than saved when the next tab is activated.
-            self.loaded_buffer_id = None
-            if closed_buffer_id is not None:
-                self.buffer_states.pop(closed_buffer_id, None)
-                self.tabs.remove_tab(closed_buffer_id)
-        else:
-            self.editor.load_state(EditorState())
+            if buffer_id == self.loaded_buffer_id:
+                # the editor holds the closed buffer, so it is not saved back
+                # when the next tab is activated.
+                self.loaded_buffer_id = None
+            self.buffer_states.pop(buffer_id, None)
+            self.tabs.remove_tab(buffer_id)
+        elif state is not None:
+            self.counter += 1
+            fresh = EditorState(name=f"Tab {self.counter}")
+            self.buffer_states[buffer_id] = fresh
+            self.editor.load_state(fresh)
+            self._tab(buffer_id).rename(fresh.name)
+        self._sync_tabs()
         self.editor.focus()
+
+    def _remember_closed(self, state: EditorState) -> None:
+        if not state.text.strip():
+            return
+        self.closed_buffers.insert(
+            0, ClosedBuffer(name=state.name, text=state.text, closed_at=time.time())
+        )
+        del self.closed_buffers[MAX_CLOSED_BUFFERS:]
+
+    async def reopen_closed_buffer(self, index: int) -> None:
+        if not 0 <= index < len(self.closed_buffers):
+            return
+        closed = self.closed_buffers.pop(index)
+        await self.action_new_buffer(
+            state=BufferState(selection=Selection(), text=closed.text, name=closed.name)
+        )
+
+    async def action_reopen_closed_buffer(self) -> None:
+        """Reopens the most recently closed tab."""
+        await self.reopen_closed_buffer(0)
+
+    def action_rename_buffer(self) -> None:
+        if self.active is not None:
+            self.rename_buffer(self.active)
+
+    def rename_buffer(self, buffer_id: str) -> None:
+        state = self.buffer_states.get(buffer_id)
+        if state is None:
+            return
+
+        def apply(new_name: str | None) -> None:
+            if new_name and buffer_id in self.buffer_states:
+                self.buffer_states[buffer_id].name = new_name
+                self._tab(buffer_id).rename(new_name)
+                self._sync_tabs()
+
+        self.app.push_screen(RenameModal(state.name), callback=apply)
+
+    def rename_closed_buffer(self, index: int) -> None:
+        if not 0 <= index < len(self.closed_buffers):
+            return
+        closed = self.closed_buffers[index]
+
+        def apply(new_name: str | None) -> None:
+            if new_name:
+                closed.name = new_name
+                self._sync_tabs()
+
+        self.app.push_screen(RenameModal(closed.name), callback=apply)
+
+    def action_toggle_tabs_panel(self) -> None:
+        if self.tabs_panel.has_class("open"):
+            self.tabs_panel.remove_class("open")
+            self.editor.focus()
+        else:
+            self.tabs_panel.add_class("open")
+            self._sync_tabs()
+            self.tabs_panel.option_list.focus()
+
+    def _tab(self, buffer_id: str) -> BufferTab:
+        return self.tabs.query_one(f"#{buffer_id}", BufferTab)
+
+    def _sync_tabs(self) -> None:
+        """Shows the tab row when there is more than one tab or anything closed,
+        and refreshes the tabs panel."""
+        self.set_class(self.tab_count < 2 and not self.closed_buffers, "hide-tabs")
+        if not self.tabs_panel.is_mounted:
+            return
+        active = self.active
+        self.tabs_panel.update_items(
+            [
+                (buffer_id, state.name, buffer_id == active)
+                for buffer_id, state in self.buffer_states.items()
+            ],
+            self.closed_buffers,
+        )
+
+    @on(BufferTab.CloseRequested)
+    def close_clicked_tab(self, event: BufferTab.CloseRequested) -> None:
+        event.stop()
+        self.close_buffer(event.buffer_id)
+
+    @on(BufferTab.RenameRequested)
+    def rename_clicked_tab(self, event: BufferTab.RenameRequested) -> None:
+        event.stop()
+        self.rename_buffer(event.buffer_id)
+
+    @on(Button.Pressed, "#tabs_menu_button")
+    def menu_button_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.action_toggle_tabs_panel()
+
+    @on(TabsPanel.Activate)
+    async def panel_activate(self, event: TabsPanel.Activate) -> None:
+        event.stop()
+        if event.buffer_id is not None:
+            self.tabs.active = event.buffer_id
+        elif event.closed_index is not None:
+            await self.reopen_closed_buffer(event.closed_index)
+
+    @on(TabsPanel.Rename)
+    def panel_rename(self, event: TabsPanel.Rename) -> None:
+        event.stop()
+        if event.buffer_id is not None:
+            self.rename_buffer(event.buffer_id)
+        elif event.closed_index is not None:
+            self.rename_closed_buffer(event.closed_index)
+
+    @on(TabsPanel.Forget)
+    def panel_forget(self, event: TabsPanel.Forget) -> None:
+        event.stop()
+        if 0 <= event.closed_index < len(self.closed_buffers):
+            del self.closed_buffers[event.closed_index]
+            self._sync_tabs()
+
+    @on(TabsPanel.ClosePanel)
+    def panel_closed(self, event: TabsPanel.ClosePanel) -> None:
+        event.stop()
+        self.action_toggle_tabs_panel()
 
     async def action_close_all_buffers(self) -> None:
         """Close every buffer, leaving one empty one; confirms if any hold text."""
@@ -505,11 +658,12 @@ class EditorCollection(Vertical):
 
         if self.tab_count > 1:
             prompt = (
-                f"Close all {self.tab_count} buffers? Their text will be discarded."
+                f"Close all {self.tab_count} buffers? "
+                "You can reopen them from the tabs panel (alt+t)."
             )
             confirm_label = "Close All"
         else:
-            prompt = "Close this buffer? Its text will be discarded."
+            prompt = "Close this buffer? You can reopen it from the tabs panel (alt+t)."
             confirm_label = "Close"
         self.app.push_screen(
             ConfirmModal(
@@ -519,14 +673,22 @@ class EditorCollection(Vertical):
         )
 
     async def _close_all_buffers(self) -> None:
+        self._save_loaded_buffer()
+        for state in reversed(list(self.buffer_states.values())):
+            self._remember_closed(state)
         kept_buffer_id = self.active
         for buffer_id in list(self.buffer_states):
             if buffer_id != kept_buffer_id:
                 # a second close-all can be part way through the same loop
                 if self.buffer_states.pop(buffer_id, None) is not None:
                     await self.tabs.remove_tab(buffer_id)
-        self.add_class("hide-tabs")
-        self.editor.load_state(EditorState())
+        if kept_buffer_id is not None and kept_buffer_id in self.buffer_states:
+            self.counter += 1
+            fresh = EditorState(name=f"Tab {self.counter}")
+            self.buffer_states[kept_buffer_id] = fresh
+            self.editor.load_state(fresh)
+            self._tab(kept_buffer_id).rename(fresh.name)
+        self._sync_tabs()
         self.editor.focus()
 
     def action_next_buffer(self) -> None:
@@ -550,4 +712,5 @@ class EditorCollection(Vertical):
             return
         state = self.editor.capture_state()
         if state is not None and self.loaded_buffer_id in self.buffer_states:
+            state.name = self.buffer_states[self.loaded_buffer_id].name
             self.buffer_states[self.loaded_buffer_id] = state

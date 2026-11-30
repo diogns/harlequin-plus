@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import hashlib
 import os
 import pickle
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Union
 
@@ -28,19 +29,51 @@ PID reuse.
 class BufferState:
     selection: Selection
     text: str
+    name: Union[str, None] = None
+
+
+@dataclass
+class ClosedBuffer:
+    """A closed tab, kept so it can be reopened from the tabs panel."""
+
+    name: str
+    text: str
+    closed_at: float
 
 
 @dataclass
 class Cache:
     focus_index: int
     buffers: List[BufferState]
+    closed: List[ClosedBuffer] = field(default_factory=list)
+
+
+MAX_CLOSED_BUFFERS = 50
+
+_session: Union[str, None] = None
+
+
+def set_session(connection_hash: Union[str, None]) -> None:
+    """Keeps each connection's buffers (and closed tabs) in a file of its own."""
+    global _session
+    _session = (
+        hashlib.sha256(connection_hash.encode()).hexdigest()[:16]
+        if connection_hash
+        else None
+    )
+
+
+def closed_buffers(cache: Union[Cache, None]) -> List[ClosedBuffer]:
+    """The cache's closed tabs; a cache pickled before they existed has none."""
+    return list(getattr(cache, "closed", None) or [])
 
 
 def get_cache_file() -> Path:
     """
     Returns the path to the cache file on disk
     """
-    return _get_cache_dir() / f"cache-{CACHE_VERSION}.pickle"
+    suffix = f"-{_session}" if _session else ""
+    return _get_cache_dir() / f"cache-{CACHE_VERSION}{suffix}.pickle"
 
 
 def get_recovery_file() -> Path:
@@ -65,6 +98,9 @@ def load_cache() -> Union[Cache, None]:
     from a pickle saved to disk
     """
     cache_file = get_cache_file()
+    if not cache_file.exists():
+        # a session's first start picks up the buffers of the shared cache
+        cache_file = _get_cache_dir() / f"cache-{CACHE_VERSION}.pickle"
     try:
         with cache_file.open("rb") as f:
             cache: Cache = pickle.load(f)

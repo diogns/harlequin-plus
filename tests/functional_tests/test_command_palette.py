@@ -234,7 +234,9 @@ async def test_palette_runs_buffer_commands(
             lambda: collection.tab_count == 1 and editor.text == "",
             description="every buffer to close, leaving one empty one",
         )
-        assert collection.has_class("hide-tabs")
+        # the closed buffer can be reopened, so the tab row (and its menu) stays
+        assert [closed.text for closed in collection.closed_buffers] == ["select 1"]
+        assert not collection.has_class("hide-tabs")
 
 
 @pytest.mark.asyncio

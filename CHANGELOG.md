@@ -7,6 +7,7 @@ All notable changes to this project will be documented in this file.
 ### Features
 
 - Right-click a table and choose **View Relationships**, or a schema and choose **View ER Diagram**, to open an interactive entity-relationship diagram in your browser: pan, zoom, drag tables, click a relationship to copy its JOIN, and export to SVG or PNG. Works offline with DuckDB, SQLite, PostgreSQL, MySQL and SQL Server.
+- Editor tabs have an × to close them and can be renamed with a double-click or `alt+r`. A **☰ tabs panel** (`alt+t`) lists every tab of the session, including closed ones, which you can reopen (or `ctrl+t` for the last one). Each connection keeps its own tabs.
 
 ## [2.18.0] - 2026-11-25
 
