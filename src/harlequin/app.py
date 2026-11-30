@@ -99,6 +99,7 @@ from harlequin.editor_cache import (
     get_recovery_file,
     write_recovery,
 )
+from harlequin.editor_cache import set_session as set_editor_session
 from harlequin.editor_cache import write_cache as write_editor_cache
 from harlequin.exception import (
     HarlequinBindingError,
@@ -341,6 +342,7 @@ class Harlequin(AppBase):
         self.adapter_name = adapter_name
         self.profile_name = profile_name
         self.connection_hash = connection_hash
+        set_editor_session(connection_hash)
         # holding one costs nothing: the first query is what opens the store
         self.query_log = QueryLog(
             program="harlequin",
@@ -1305,8 +1307,11 @@ class Harlequin(AppBase):
         cache = Cache(
             focus_index=editor_collection.active_buffer_index,
             buffers=editor_collection.buffers,
+            closed=list(editor_collection.closed_buffers),
         )
-        if not any(buffer.text.strip() for buffer in cache.buffers):
+        if not cache.closed and not any(
+            buffer.text.strip() for buffer in cache.buffers
+        ):
             return None
         return cache
 
@@ -1395,6 +1400,7 @@ class Harlequin(AppBase):
             Cache(
                 focus_index=self.editor_collection.active_buffer_index,
                 buffers=self.editor_collection.buffers,
+                closed=list(self.editor_collection.closed_buffers),
             )
         )
         clear_recovery()

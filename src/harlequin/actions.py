@@ -128,6 +128,17 @@ HARLEQUIN_ACTIONS = {
         target=EditorCollection, action="close_all_buffers"
     ),
     "code_editor.next_buffer": Action(target=EditorCollection, action="next_buffer"),
+    "code_editor.toggle_tabs_panel": Action(
+        target=EditorCollection, action="toggle_tabs_panel", description="Tabs"
+    ),
+    "code_editor.reopen_closed_buffer": Action(
+        target=EditorCollection,
+        action="reopen_closed_buffer",
+        description="Reopen Closed Tab",
+    ),
+    "code_editor.rename_buffer": Action(
+        target=EditorCollection, action="rename_buffer", description="Rename Tab"
+    ),
     "code_editor.run_query": Action(
         target=CodeEditor, action="submit", description="Run Query", show=True
     ),

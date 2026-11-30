@@ -1,0 +1,474 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__ · ER diagram</title>
+<style>
+:root {
+  --bg: #f6f7f9; --grid: #e3e6eb; --panel: #ffffff; --border: #d5d9e0;
+  --text: #1d2330; --muted: #6b7385; --head: #eef1f6; --accent: #2f6fde;
+  --accent-soft: #dce7fb; --edge: #8b93a3; --pk: #b7791f; --fk: #2f6fde;
+  --focus: #2f6fde;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14161b; --grid: #1e2128; --panel: #1b1e25; --border: #323743;
+    --text: #e4e7ee; --muted: #8d95a7; --head: #232733; --accent: #6ea0ff;
+    --accent-soft: #23314d; --edge: #5f6778; --pk: #e3b341; --fk: #6ea0ff;
+    --focus: #6ea0ff;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+  font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+#bar { position: fixed; top: 0; left: 0; right: 0; height: 48px; display: flex;
+  align-items: center; gap: 8px; padding: 0 14px; background: var(--panel);
+  border-bottom: 1px solid var(--border); z-index: 2; }
+#bar h1 { font-size: 14px; margin: 0 8px 0 0; white-space: nowrap; }
+#bar .meta { color: var(--muted); white-space: nowrap; }
+#bar .spacer { flex: 1; }
+#bar button, #bar input { font: inherit; color: var(--text); background: var(--bg);
+  border: 1px solid var(--border); border-radius: 6px; height: 30px; padding: 0 10px; }
+#bar button { cursor: pointer; }
+#bar button:hover { border-color: var(--accent); }
+#bar button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+#bar input { width: 200px; }
+#zoom { min-width: 48px; text-align: center; color: var(--muted); }
+#canvas { position: fixed; top: 48px; left: 0; right: 0; bottom: 0; cursor: grab; }
+#canvas.panning { cursor: grabbing; }
+svg { width: 100%; height: 100%; display: block; }
+.tbl rect.box { fill: var(--panel); stroke: var(--border); }
+.tbl rect.head { fill: var(--head); }
+.tbl text { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: var(--text); }
+.tbl text.title { font-weight: 700; }
+.tbl text.schema, .tbl text.type { fill: var(--muted); }
+.tbl text.pk { fill: var(--pk); font-weight: 700; }
+.tbl text.fk { fill: var(--fk); }
+.tbl .grab { cursor: move; }
+.tbl text.more { fill: var(--accent); cursor: pointer; }
+.tbl text.more:hover { text-decoration: underline; }
+.tbl.focus rect.box { stroke: var(--focus); stroke-width: 2; }
+.tbl.hit rect.box { stroke: var(--accent); stroke-width: 2; }
+.dim .tbl:not(.lit), .dim .edge:not(.lit) { opacity: .22; }
+.edge path.line { fill: none; stroke: var(--edge); stroke-width: 1.4; }
+.edge path.hitbox { fill: none; stroke: transparent; stroke-width: 12; cursor: pointer; }
+.edge path.mark { fill: none; stroke: var(--edge); stroke-width: 1.4; }
+.edge.lit path.line, .edge.lit path.mark, .edge.sel path.line, .edge.sel path.mark { stroke: var(--accent); stroke-width: 2; }
+#panel { position: fixed; right: 14px; top: 62px; width: 420px; max-width: calc(100% - 28px);
+  background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+  padding: 12px 14px; box-shadow: 0 8px 24px rgba(0,0,0,.18); display: none; z-index: 3; }
+#panel h2 { font-size: 13px; margin: 0 0 6px; }
+#panel .rel { color: var(--muted); margin-bottom: 8px; word-break: break-word; }
+#panel pre { margin: 0 0 10px; padding: 10px; background: var(--bg); border: 1px solid var(--border);
+  border-radius: 6px; overflow: auto; font: 12px ui-monospace, Menlo, monospace; }
+#panel .row { display: flex; gap: 8px; justify-content: flex-end; }
+#panel button { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border);
+  border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+#empty { position: fixed; inset: 48px 0 0 0; display: none; place-items: center; color: var(--muted); }
+#hint { position: fixed; left: 14px; bottom: 10px; color: var(--muted); font-size: 12px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <h1 id="title"></h1><span class="meta" id="meta"></span>
+  <span class="spacer"></span>
+  <input id="search" type="search" placeholder="Find table…" autocomplete="off">
+  <button id="keys" aria-pressed="false" title="Show only key columns">Keys only</button>
+  <button id="out" title="Zoom out">−</button><span id="zoom">100%</span>
+  <button id="in" title="Zoom in">+</button>
+  <button id="fit" title="Fit to screen">Fit</button>
+  <button id="svgbtn">SVG</button><button id="pngbtn">PNG</button>
+</div>
+<div id="canvas"><svg id="svg" xmlns="http://www.w3.org/2000/svg"><g id="world"><g id="edges"></g><g id="tables"></g></g></svg></div>
+<div id="panel"><h2 id="pname"></h2><div class="rel" id="prel"></div><pre id="psql"></pre>
+  <div class="row"><button id="pcopy">Copy JOIN</button><button id="pclose">Close</button></div></div>
+<div id="empty">No tables found.</div>
+<div id="hint">Drag to pan · scroll to zoom · drag a table by its header · click a line for its JOIN</div>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+(() => {
+const D = JSON.parse(document.getElementById("data").textContent);
+const NS = "http://www.w3.org/2000/svg";
+const ROW = 20, HEAD = 34, PAD = 12, GAPX = 110, GAPY = 36, SHOWN = 8, MAX_W = 460;
+const MAX_LAYER_H = 1300;
+const FONT = '12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+const ctx = document.createElement("canvas").getContext("2d");
+const textW = (s, bold) => { ctx.font = (bold ? "700 " : "") + FONT; return ctx.measureText(s).width; };
+const ABBREV = [["character varying", "varchar"], ["timestamp with time zone", "timestamptz"],
+  ["timestamp without time zone", "timestamp"], ["time with time zone", "timetz"],
+  ["time without time zone", "time"], ["double precision", "double"], ["character", "char"]];
+const shortType = t => ABBREV.reduce((s, [a, b]) => s.split(a).join(b), t || "");
+const svg = document.getElementById("svg"), world = document.getElementById("world");
+const gEdges = document.getElementById("edges"), gTables = document.getElementById("tables");
+let keysOnly = false, view = { x: 40, y: 40, k: 1 }, selected = null;
+const byId = new Map(D.tables.map(t => [t.id, t]));
+// columns other tables point at are keys too: they must stay visible for the lines
+const referenced = new Set(D.fks.flatMap(fk => fk.toCols.map(c => fk.to + "\u0000" + c)));
+D.tables.forEach(t => t.columns.forEach(c => {
+  c.key = c.pk || c.fk || referenced.has(t.id + "\u0000" + c.name);
+  c.short = shortType(c.type);
+}));
+for (const fk of D.fks) for (const id of [fk.from, fk.to]) if (!byId.has(id)) {
+  const t = { id, schema: "", name: id, columns: [] }; D.tables.push(t); byId.set(id, t);
+}
+document.getElementById("title").textContent = D.title;
+document.getElementById("meta").textContent =
+  `${D.tables.length} tables · ${D.fks.length} relationships · ${D.dialect}`;
+if (!D.tables.length) document.getElementById("empty").style.display = "grid";
+
+const el = (tag, attrs = {}, parent) => {
+  const node = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  if (parent) parent.appendChild(node);
+  return node;
+};
+function visibleCols(t) {
+  if (keysOnly) return t.columns.filter(c => c.key);
+  if (t.expanded) return t.columns;
+  let others = 0;
+  return t.columns.filter(c => c.key || others++ < SHOWN);
+}
+const hiddenCount = t => t.columns.length - visibleCols(t).length;
+const hasToggle = t => !keysOnly && (t.expanded || hiddenCount(t) > 0);
+function size(t) {
+  const cols = visibleCols(t);
+  const head = textW(t.name, true) + (t.schema ? textW(t.schema) + 24 : 0);
+  const body = Math.max(0, ...cols.map(c => 24 + textW(c.name) + 20 + textW(c.short)));
+  t.w = Math.min(Math.max(180, head, body) + PAD * 2, MAX_W);
+  t.h = HEAD + Math.max(cols.length, 1) * ROW + (hasToggle(t) ? ROW : 0) + 6;
+}
+
+// ---- layout: referenced tables to the left of the tables that reference them
+function layout() {
+  D.tables.forEach(size);
+  const refs = new Map(D.tables.map(t => [t.id, new Set()]));
+  const users = new Map(D.tables.map(t => [t.id, new Set()]));
+  for (const fk of D.fks) if (fk.from !== fk.to) {
+    refs.get(fk.from).add(fk.to); users.get(fk.to).add(fk.from);
+  }
+  const rank = new Map();
+  if (D.focus && byId.has(D.focus)) {
+    D.tables.forEach(t => rank.set(t.id, refs.get(D.focus).has(t.id) ? 0
+      : users.get(D.focus).has(t.id) ? 2 : 1));
+    rank.set(D.focus, 1);
+  } else {
+    const visiting = new Set();
+    const depth = id => {
+      if (rank.has(id)) return rank.get(id);
+      if (visiting.has(id)) return 0;
+      visiting.add(id);
+      let r = 0;
+      for (const p of refs.get(id)) r = Math.max(r, depth(p) + 1);
+      visiting.delete(id); rank.set(id, r); return r;
+    };
+    D.tables.forEach(t => depth(t.id));
+  }
+  const linked = t => refs.get(t.id).size || users.get(t.id).size || t.id === D.focus;
+  const graph = D.tables.filter(linked), loose = D.tables.filter(t => !linked(t));
+  const layers = [];
+  for (const t of graph) (layers[rank.get(t.id)] ||= []).push(t);
+  const layerList = layers.filter(Boolean);
+  layerList.forEach(l => l.sort((a, b) => a.name.localeCompare(b.name)));
+  const pos = new Map();
+  const reindex = () => layerList.forEach(l => l.forEach((t, i) => pos.set(t.id, i)));
+  reindex();
+  const neighbours = t => [...refs.get(t.id), ...users.get(t.id)];
+  for (let sweep = 0; sweep < 6; sweep++) {
+    for (const l of layerList) {
+      const score = t => {
+        const ns = neighbours(t).filter(n => pos.has(n));
+        return ns.length ? ns.reduce((s, n) => s + pos.get(n), 0) / ns.length : pos.get(t.id);
+      };
+      l.sort((a, b) => score(a) - score(b));
+    }
+    reindex();
+  }
+  // a layer taller than MAX_LAYER_H is split into side-by-side columns
+  const columns = [];
+  for (const l of layerList) {
+    let column = [], h = 0;
+    for (const t of l) {
+      if (!D.focus && column.length && h + t.h > MAX_LAYER_H) { columns.push(column); column = []; h = 0; }
+      column.push(t); h += t.h + GAPY;
+    }
+    columns.push(column);
+  }
+  let x = 0;
+  const heights = columns.map(l => l.reduce((s, t) => s + t.h + GAPY, -GAPY));
+  const tallest = Math.max(0, ...heights);
+  columns.forEach((l, i) => {
+    const width = Math.max(...l.map(t => t.w));
+    let y = (tallest - heights[i]) / 2;
+    for (const t of l) { t.x = x + (width - t.w) / 2; t.y = y; y += t.h + GAPY; }
+    x += width + GAPX;
+  });
+  // tables without relationships: a grid underneath
+  const gridTop = graph.length ? tallest + GAPY * 3 : 0;
+  const perRow = Math.max(3, Math.round(Math.sqrt(loose.length * 1.6)));
+  let gx = 0, gy = gridTop, rowH = 0;
+  loose.sort((a, b) => a.name.localeCompare(b.name)).forEach((t, i) => {
+    if (i && i % perRow === 0) { gx = 0; gy += rowH + GAPY; rowH = 0; }
+    t.x = gx; t.y = gy; gx += t.w + 40; rowH = Math.max(rowH, t.h);
+  });
+}
+
+// ---- drawing
+function colY(t, name) {
+  const i = visibleCols(t).findIndex(c => c.name === name);
+  return i < 0 ? t.y + HEAD / 2 : t.y + HEAD + i * ROW + ROW / 2 + 3;
+}
+function fitText(text, width) {
+  if (textW(text) <= width) return text;
+  while (text.length > 1 && textW(text + "…") > width) text = text.slice(0, -1);
+  return text + "…";
+}
+function drawTables() {
+  gTables.replaceChildren();
+  for (const t of D.tables) {
+    const g = el("g", { class: "tbl" + (t.id === D.focus ? " focus" : ""), "data-id": t.id }, gTables);
+    t.g = g;
+    g.setAttribute("transform", `translate(${t.x},${t.y})`);
+    el("rect", { class: "box", width: t.w, height: t.h, rx: 8 }, g);
+    el("rect", { class: "head grab", width: t.w, height: HEAD, rx: 8 }, g);
+    el("rect", { class: "head grab", y: HEAD - 8, width: t.w, height: 8 }, g);
+    const title = el("text", { class: "title grab", x: PAD, y: 21 }, g);
+    title.textContent = t.name;
+    if (t.schema) {
+      const s = el("text", { class: "schema grab", x: t.w - PAD, y: 21, "text-anchor": "end" }, g);
+      s.textContent = t.schema;
+    }
+    const cols = visibleCols(t);
+    if (!cols.length) {
+      const e = el("text", { class: "type", x: PAD, y: HEAD + 15 }, g);
+      e.textContent = t.columns.length ? "(no key columns)" : "(columns not loaded)";
+    }
+    cols.forEach((c, i) => {
+      const y = HEAD + i * ROW + 15;
+      if (c.pk || c.fk) {
+        const m = el("text", { class: c.pk ? "pk" : "fk", x: PAD, y }, g);
+        m.textContent = c.pk ? "PK" : "FK";
+      }
+      const n = el("text", { class: c.pk ? "pk" : c.fk ? "fk" : "", x: PAD + 24, y }, g);
+      n.textContent = c.name;
+      const ty = el("text", { class: "type", x: t.w - PAD, y, "text-anchor": "end" }, g);
+      ty.textContent = fitText(c.short, t.w - PAD * 2 - 24 - textW(c.name) - 16);
+      if (c.short !== c.type) { const tip = el("title", {}, ty); tip.textContent = c.type; }
+    });
+    if (hasToggle(t)) {
+      const y = HEAD + cols.length * ROW;
+      const toggle = el("text", { class: "more", x: PAD, y: y + 15 }, g);
+      toggle.textContent = t.expanded ? "▴ show fewer columns" : `▾ ${hiddenCount(t)} more columns`;
+      toggle.addEventListener("click", e => { e.stopPropagation(); t.expanded = !t.expanded; size(t); draw(); });
+    }
+    g.addEventListener("pointerenter", () => light(t.id));
+    g.addEventListener("pointerleave", () => light(null));
+    g.querySelectorAll(".grab").forEach(h => h.addEventListener("pointerdown", e => dragTable(e, t)));
+  }
+}
+function edgePath(fk, index = 0) {
+  const a = byId.get(fk.from), b = byId.get(fk.to);
+  const ay = colY(a, fk.fromCols[0]), by = colY(b, fk.toCols[0]);
+  if (a === b) {
+    const x = a.x + a.w, r = 34;
+    return { d: `M${x},${ay} H${x + r} V${by} H${x}`, ax: x, ay, adir: 1, bx: x, by, bdir: 1 };
+  }
+  const aRight = a.x + a.w / 2 <= b.x + b.w / 2;
+  const ax = aRight ? a.x + a.w : a.x, bx = aRight ? b.x : b.x + b.w;
+  const adir = aRight ? 1 : -1, bdir = aRight ? -1 : 1;
+  // spread the vertical runs so lines that share a gap stay apart
+  let mx = (ax + bx) / 2 + ((index % 9) - 4) * 5;
+  if (aRight ? bx - ax < 40 : ax - bx < 40) mx = ax + adir * 30;
+  return { d: `M${ax},${ay} H${mx} V${by} H${bx}`, ax, ay, adir, bx, by, bdir };
+}
+function drawEdges() {
+  gEdges.replaceChildren();
+  D.fks.forEach((fk, index) => {
+    const p = edgePath(fk, index);
+    const g = el("g", { class: "edge" + (fk === selected ? " sel" : "") }, gEdges);
+    fk.g = g;
+    el("path", { class: "line", d: p.d }, g);
+    // many (crow's foot) at the referencing side, one (bar) at the referenced side
+    const fx = p.ax + p.adir * 12;
+    el("path", { class: "mark", d: `M${p.ax},${p.ay - 6} L${fx},${p.ay} L${p.ax},${p.ay + 6}` }, g);
+    const bxm = p.bx + p.bdir * 8;
+    el("path", { class: "mark", d: `M${bxm},${p.by - 6} V${p.by + 6}` }, g);
+    const hit = el("path", { class: "hitbox", d: p.d }, g);
+    hit.addEventListener("click", e => { e.stopPropagation(); select(fk); });
+    hit.addEventListener("pointerenter", () => light(null, fk));
+    hit.addEventListener("pointerleave", () => light(null));
+  });
+}
+function draw() { drawEdges(); drawTables(); }
+function light(id, edge) {
+  world.classList.toggle("dim", !!(id || edge));
+  const lit = new Set();
+  D.fks.forEach(fk => {
+    const on = edge ? fk === edge : id && (fk.from === id || fk.to === id);
+    fk.g.classList.toggle("lit", !!on);
+    if (on) { lit.add(fk.from); lit.add(fk.to); }
+  });
+  if (id) lit.add(id);
+  D.tables.forEach(t => t.g.classList.toggle("lit", lit.has(t.id)));
+}
+function select(fk) {
+  selected = fk;
+  D.fks.forEach(f => f.g.classList.toggle("sel", f === fk));
+  const panel = document.getElementById("panel");
+  if (!fk) { panel.style.display = "none"; return; }
+  document.getElementById("pname").textContent = fk.name || "foreign key";
+  document.getElementById("prel").textContent =
+    `${fk.from} (${fk.fromCols.join(", ")}) → ${fk.to} (${fk.toCols.join(", ")})`;
+  document.getElementById("psql").textContent = fk.sql;
+  panel.style.display = "block";
+}
+document.getElementById("pclose").onclick = () => select(null);
+document.getElementById("pcopy").onclick = async () => {
+  if (!selected) return;
+  try { await navigator.clipboard.writeText(selected.sql); }
+  catch { const r = document.createRange(); r.selectNodeContents(document.getElementById("psql"));
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r); document.execCommand("copy"); }
+  document.getElementById("pcopy").textContent = "Copied ✓";
+  setTimeout(() => document.getElementById("pcopy").textContent = "Copy JOIN", 1200);
+};
+
+// ---- pan, zoom, drag
+function apply() {
+  world.setAttribute("transform", `translate(${view.x},${view.y}) scale(${view.k})`);
+  document.getElementById("zoom").textContent = Math.round(view.k * 100) + "%";
+}
+function zoomAt(factor, cx, cy) {
+  const k = Math.min(3, Math.max(0.08, view.k * factor));
+  view.x = cx - (cx - view.x) * (k / view.k); view.y = cy - (cy - view.y) * (k / view.k);
+  view.k = k; apply();
+}
+function bounds() {
+  if (!D.tables.length) return { x: 0, y: 0, w: 1, h: 1 };
+  const x0 = Math.min(...D.tables.map(t => t.x)), y0 = Math.min(...D.tables.map(t => t.y));
+  const x1 = Math.max(...D.tables.map(t => t.x + t.w)) + 40, y1 = Math.max(...D.tables.map(t => t.y + t.h));
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+function fit() {
+  const b = bounds(), r = svg.getBoundingClientRect(), m = 40;
+  const k = Math.min(1.25, (r.width - 2 * m) / b.w, (r.height - 2 * m) / b.h);
+  view.k = Math.max(0.08, k);
+  view.x = (r.width - b.w * view.k) / 2 - b.x * view.k;
+  view.y = (r.height - b.h * view.k) / 2 - b.y * view.k; apply();
+}
+svg.addEventListener("wheel", e => {
+  e.preventDefault();
+  const r = svg.getBoundingClientRect();
+  zoomAt(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), e.clientX - r.left, e.clientY - r.top);
+}, { passive: false });
+svg.addEventListener("pointerdown", e => {
+  if (e.target.closest(".tbl") || e.target.closest(".edge")) return;
+  select(null);
+  const start = { x: e.clientX - view.x, y: e.clientY - view.y };
+  const canvas = document.getElementById("canvas"); canvas.classList.add("panning");
+  const move = ev => { view.x = ev.clientX - start.x; view.y = ev.clientY - start.y; apply(); };
+  const up = () => { canvas.classList.remove("panning");
+    removeEventListener("pointermove", move); removeEventListener("pointerup", up); };
+  addEventListener("pointermove", move); addEventListener("pointerup", up);
+});
+function dragTable(e, t) {
+  e.stopPropagation(); e.preventDefault();
+  const sx = e.clientX, sy = e.clientY, ox = t.x, oy = t.y;
+  const move = ev => {
+    t.x = ox + (ev.clientX - sx) / view.k; t.y = oy + (ev.clientY - sy) / view.k;
+    t.g.setAttribute("transform", `translate(${t.x},${t.y})`); drawEdges(); light(t.id);
+  };
+  const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); };
+  addEventListener("pointermove", move); addEventListener("pointerup", up);
+}
+const r0 = () => svg.getBoundingClientRect();
+document.getElementById("in").onclick = () => zoomAt(1.2, r0().width / 2, r0().height / 2);
+document.getElementById("out").onclick = () => zoomAt(1 / 1.2, r0().width / 2, r0().height / 2);
+document.getElementById("fit").onclick = fit;
+document.getElementById("keys").onclick = e => {
+  keysOnly = !keysOnly; e.target.setAttribute("aria-pressed", keysOnly);
+  function initialView() {
+  fit();
+  if (view.k >= 0.6) return;
+  const r = r0(), t = byId.get(D.focus);
+  view.k = 0.8;
+  if (t) {
+    view.x = r.width / 2 - (t.x + t.w / 2) * view.k;
+    view.y = r.height / 2 - (t.y + Math.min(t.h, r.height / view.k) / 2) * view.k;
+  } else {
+    const b = bounds(); view.x = 40 - b.x * view.k; view.y = 30 - b.y * view.k;
+  }
+  apply();
+}
+layout(); draw(); initialView();
+};
+const search = document.getElementById("search");
+search.addEventListener("input", () => {
+  const q = search.value.trim().toLowerCase();
+  D.tables.forEach(t => t.g.classList.toggle("hit", !!q && t.id.toLowerCase().includes(q)));
+});
+search.addEventListener("keydown", e => {
+  if (e.key !== "Enter") return;
+  const q = search.value.trim().toLowerCase();
+  const t = D.tables.find(t => t.id.toLowerCase().includes(q));
+  if (!t) return;
+  const r = r0(); view.k = Math.max(view.k, 0.9);
+  view.x = r.width / 2 - (t.x + t.w / 2) * view.k; view.y = r.height / 2 - (t.y + t.h / 2) * view.k;
+  apply(); light(t.id);
+});
+
+// ---- export: a standalone SVG with the current theme's colors inlined
+function standaloneSvg() {
+  const b = bounds(), m = 24, css = getComputedStyle(document.documentElement);
+  const vars = ["--bg", "--panel", "--border", "--text", "--muted", "--head", "--edge", "--pk", "--fk", "--focus", "--accent"]
+    .map(v => `${v}:${css.getPropertyValue(v)}`).join(";");
+  const rules = [...document.styleSheets[0].cssRules].map(r => r.cssText)
+    .filter(t => /^\.(tbl|edge)/.test(t)).join("\n");
+  const clone = world.cloneNode(true);
+  clone.removeAttribute("transform"); clone.classList.remove("dim");
+  const out = document.createElementNS(NS, "svg");
+  out.setAttribute("xmlns", NS);
+  out.setAttribute("viewBox", `${b.x - m} ${b.y - m} ${b.w + 2 * m} ${b.h + 2 * m}`);
+  out.setAttribute("width", b.w + 2 * m); out.setAttribute("height", b.h + 2 * m);
+  out.setAttribute("style", vars);
+  const style = document.createElementNS(NS, "style"); style.textContent = rules;
+  const bg = document.createElementNS(NS, "rect");
+  for (const [k, v] of Object.entries({ x: b.x - m, y: b.y - m, width: b.w + 2 * m, height: b.h + 2 * m, fill: css.getPropertyValue("--bg") })) bg.setAttribute(k, v);
+  out.append(style, bg, clone);
+  return { text: new XMLSerializer().serializeToString(out), w: b.w + 2 * m, h: b.h + 2 * m };
+}
+function download(blob, ext) {
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+  a.download = `${D.title.replace(/[^\w.-]+/g, "_")}.${ext}`; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+document.getElementById("svgbtn").onclick = () =>
+  download(new Blob([standaloneSvg().text], { type: "image/svg+xml" }), "svg");
+document.getElementById("pngbtn").onclick = () => {
+  const s = standaloneSvg(), img = new Image(), scale = Math.min(2, 16000 / Math.max(s.w, s.h));
+  img.onload = () => {
+    const c = document.createElement("canvas"); c.width = s.w * scale; c.height = s.h * scale;
+    const ctx = c.getContext("2d"); ctx.scale(scale, scale); ctx.drawImage(img, 0, 0);
+    c.toBlob(b => download(b, "png"));
+  };
+  img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(s.text);
+};
+
+function initialView() {
+  fit();
+  if (view.k >= 0.6) return;
+  const r = r0(), t = byId.get(D.focus);
+  view.k = 0.8;
+  if (t) {
+    view.x = r.width / 2 - (t.x + t.w / 2) * view.k;
+    view.y = r.height / 2 - (t.y + Math.min(t.h, r.height / view.k) / 2) * view.k;
+  } else {
+    const b = bounds(); view.x = 40 - b.x * view.k; view.y = 30 - b.y * view.k;
+  }
+  apply();
+}
+layout(); draw(); initialView();
+})();
+</script>
+</body>
+</html>

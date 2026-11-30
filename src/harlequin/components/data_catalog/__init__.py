@@ -26,6 +26,7 @@ from harlequin.components.data_catalog.tree import HarlequinTree as HarlequinTre
 from harlequin.messages import WidgetMounted
 
 if TYPE_CHECKING:
+    from harlequin.adapter import HarlequinConnection
     from harlequin.catalog import Interaction
     from harlequin.driver import HarlequinDriver
 
@@ -52,6 +53,65 @@ def missing_boto3_error() -> S3Tree.CatalogError:
 
 def insert_name_at_cursor(item: CatalogItem, driver: HarlequinDriver) -> None:
     driver.insert_text_at_selection(text=item.query_name)
+
+
+def view_relationships(item: CatalogItem, driver: HarlequinDriver) -> None:
+    from harlequin.erd_html import open_diagram
+    from harlequin.relationships import relationship_source, table_diagram, table_ref
+
+    connection, adapter_name = relationship_source(
+        _connection_of(driver), driver.app.adapter_name, item
+    )
+    path = open_diagram(table_diagram(connection, adapter_name, table_ref(item)))
+    driver.notify(f"Opened the relationships of {item.label} in your browser ({path}).")
+
+
+def view_er_diagram(item: CatalogItem, driver: HarlequinDriver) -> None:
+    from harlequin.erd_html import open_diagram
+    from harlequin.relationships import (
+        dialect_for,
+        relationship_source,
+        schema_diagram,
+        schema_ref,
+    )
+
+    connection, adapter_name = relationship_source(
+        _connection_of(driver), driver.app.adapter_name, item
+    )
+    ref = schema_ref(item, dialect_for(adapter_name, connection))
+    path = open_diagram(schema_diagram(connection, adapter_name, ref))
+    driver.notify(f"Opened the ER diagram of {item.label} in your browser ({path}).")
+
+
+def _connection_of(driver: HarlequinDriver) -> HarlequinConnection:
+    if driver.app.connection is None:
+        raise RuntimeError("Not connected to a database.")
+    return driver.app.connection
+
+
+def _catalog_kind(node: TreeNode) -> str | None:
+    """ "relation" or "schema" for nodes that can be drawn, else None.
+
+    Columns are excluded by their parent: a column's type label can also be "t"
+    (for time), but its parent is a relation.
+    """
+    from harlequin.relationships import RELATION_TYPE_LABELS, SCHEMA_TYPE_LABELS
+
+    if not isinstance(node.data, CatalogItem):
+        return None
+    parent = node.parent
+    parent_label = (
+        parent.data.type_label
+        if parent is not None and isinstance(parent.data, CatalogItem)
+        else None
+    )
+    if parent_label in RELATION_TYPE_LABELS:
+        return None
+    if node.data.type_label in RELATION_TYPE_LABELS:
+        return "relation"
+    if node.data.type_label in SCHEMA_TYPE_LABELS:
+        return "schema"
+    return None
 
 
 class ContextMenu(OptionList):
@@ -84,7 +144,17 @@ class ContextMenu(OptionList):
             if node.data.INTERACTIONS is not None:
                 other_interactions = node.data.INTERACTIONS
 
-        self.interactions = [*self.DEFAULT_INTERACTIONS, *other_interactions]
+        diagram_interactions: list[tuple[str, "Interaction"]] = []
+        catalog_kind = _catalog_kind(node)
+        if catalog_kind == "relation":
+            diagram_interactions = [("View Relationships", view_relationships)]
+        elif catalog_kind == "schema":
+            diagram_interactions = [("View ER Diagram", view_er_diagram)]
+        self.interactions = [
+            *self.DEFAULT_INTERACTIONS,
+            *diagram_interactions,
+            *other_interactions,
+        ]
 
         for label, _ in self.interactions:
             self.add_option(escape(label))
