@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Features
+
+- Right-click a table and choose **View Relationships**, or a schema and choose **View ER Diagram**, to open an interactive entity-relationship diagram in your browser: pan, zoom, drag tables, click a relationship to copy its JOIN, and export to SVG or PNG. Works offline with DuckDB, SQLite, PostgreSQL, MySQL and SQL Server.
+
 ## [2.18.0] - 2026-11-25
 
 ### Bug Fixes
